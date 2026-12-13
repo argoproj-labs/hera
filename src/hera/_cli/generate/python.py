@@ -133,7 +133,11 @@ class WorkflowPythonBuilder:
         module_code = ast.unparse(module)
         module_code = black.format_str(
             module_code,
-            mode=black.FileMode(line_length=88, is_pyi=False),
+            mode=black.FileMode(
+                line_length=88,
+                is_pyi=False,
+                enabled_features={black.Preview.string_processing},
+            ),
         )
         return module_code
 

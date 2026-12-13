@@ -240,6 +240,34 @@ spec:
 
 
 @pytest.mark.cli
+def test_long_parameter_value_is_split_without_changing_its_value(capsys, tmp_path: Path):
+    value = (
+        "This is a very long workflow parameter value that should remain readable in generated "
+        "Python while preserving the exact value and the surrounding syntax."
+    )
+    yaml_path = tmp_path / "workflow.yaml"
+    yaml_path.write_text(
+        "apiVersion: argoproj.io/v1alpha1\n"
+        "kind: Workflow\n"
+        "metadata:\n"
+        "  name: long-argument\n"
+        "spec:\n"
+        "  arguments:\n"
+        "    parameters:\n"
+        "      - name: message\n"
+        f"        value: {value}\n"
+    )
+
+    runner.invoke(str(yaml_path))
+
+    output = get_stdout(capsys)
+    assert max(map(len, output.splitlines())) <= 88
+    namespace = {}
+    exec(output, namespace)
+    assert namespace["w"].to_dict()["spec"]["arguments"]["parameters"][0]["value"] == value
+
+
+@pytest.mark.cli
 @pytest.mark.parametrize(
     "arguments_yaml",
     [
