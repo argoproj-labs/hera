@@ -26,6 +26,13 @@ def script_param(a_number) -> Annotated[int, Parameter(name="successor")]:
 
 
 @script()
+def script_param_path() -> Annotated[
+    str, Parameter(name="model-id", value_from=ValueFrom(path=ARTIFACT_PATH + "/published/model-id"))
+]:
+    return "model-v1"
+
+
+@script()
 def script_artifact(a_number) -> Annotated[int, Artifact(name="successor")]:
     return a_number + 1
 
