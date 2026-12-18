@@ -15,7 +15,7 @@ from typing import (
 )
 
 from hera.shared import BaseMixin, global_config
-from hera.shared._pydantic import get_field_annotations, get_fields
+from hera.shared._pydantic import get_field_annotations, get_field_name, get_fields
 from hera.shared._type_util import construct_io_from_annotation
 from hera.shared.serialization import serialize
 from hera.workflows._context import SubNodeMixin, _context
@@ -785,7 +785,7 @@ class TemplateInvocatorSubNodeMixin(SubNodeMixin):
                     result_templated_str = f"{{{{{subnode_type}.{subnode_name}.outputs.result}}}}"
                     return result_templated_str
 
-                param_or_artifact = construct_io_from_annotation(name, annotations[name])
+                param_or_artifact = construct_io_from_annotation(get_field_name(name, fields[name]), annotations[name])
                 output_type = "parameters" if isinstance(param_or_artifact, Parameter) else "artifacts"
                 return "{{" + f"{subnode_type}.{subnode_name}.outputs.{output_type}.{param_or_artifact.name}" + "}}"
 

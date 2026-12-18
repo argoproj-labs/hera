@@ -152,3 +152,27 @@ def pydantic_io() -> MyOutput:
 ```
 
 See the full Pydantic IO example [here](../examples/workflows/scripts/script_runner_io.md)!
+
+## Automatic Field Name Aliases
+
+`Input` and `Output` respect Pydantic field aliases and `alias_generator` (for example, to convert `snake_case` field names into `kebab-case` parameter and artifact names automatically):
+
+```py
+from typing import Annotated
+from pydantic import ConfigDict
+from pydantic.alias_generators import to_snake
+
+from hera.workflows import Parameter
+from hera.workflows.io import Output
+
+
+class MyOutput(Output):
+    model_config = ConfigDict(alias_generator=lambda x: to_snake(x).replace("_", "-"))
+
+    container_greeting: Annotated[
+        str,
+        Parameter(value_from={"path": "/tmp/hello_world.txt"}),
+    ]
+```
+
+An explicit `Parameter(name=...)` or `Artifact(name=...)` annotation always takes precedence over a Pydantic alias.

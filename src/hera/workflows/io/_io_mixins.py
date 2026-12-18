@@ -1,4 +1,5 @@
 import sys
+from copy import deepcopy
 from typing import Iterator, List, Optional, Tuple, Type, Union, cast
 
 if sys.version_info >= (3, 11):
@@ -9,7 +10,14 @@ else:
 from pydantic import BaseModel as V2BaseModel
 from pydantic.v1 import BaseModel as V1BaseModel
 
-from hera.shared._pydantic import FieldInfo, field_has_default, get_field_annotations, get_fields, model_dump
+from hera.shared._pydantic import (
+    FieldInfo,
+    field_has_default,
+    get_field_annotations,
+    get_field_name,
+    get_fields,
+    model_dump,
+)
 from hera.shared._type_util import construct_io_from_annotation, get_workflow_annotation
 from hera.shared.serialization import MISSING, serialize
 from hera.workflows.artifact import Artifact
@@ -32,7 +40,7 @@ def _construct_io_from_fields(
     """
     annotations = get_field_annotations(cls)
     for field, field_info in get_fields(cls).items():
-        yield field, field_info, construct_io_from_annotation(field, annotations[field])
+        yield field, field_info, construct_io_from_annotation(get_field_name(field, field_info), annotations[field])
 
 
 class InputMixin:
@@ -132,15 +140,17 @@ class OutputMixin:
     def _get_output(cls, field_name: str) -> Union[Artifact, Parameter]:
         annotations = get_field_annotations(cast(Type[V1BaseModel] | Type[V2BaseModel], cls))
         annotation = annotations[field_name]
+        field_info = get_fields(cast(Type[V1BaseModel] | Type[V2BaseModel], cls))[field_name]
+        output_name = get_field_name(field_name, field_info)
         if output := get_workflow_annotation(annotation):
+            output = deepcopy(output)
             if not output.name:
-                output.name = field_name
+                output.name = output_name
             return output
 
         # Create a Parameter from basic type annotations
-        field_info = get_fields(cast(Type[V1BaseModel] | Type[V2BaseModel], cls))[field_name]
         default = field_info.default if field_has_default(field_info) else MISSING
-        return Parameter(name=field_name, default=default)
+        return Parameter(name=output_name, default=default)
 
     def _get_as_invocator_output(self) -> List[Union[Artifact, Parameter]]:
         """Get the Output model as the output of a dag/steps template.

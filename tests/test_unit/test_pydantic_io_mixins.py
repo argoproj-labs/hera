@@ -1,15 +1,20 @@
 import sys
 from typing import Annotated, List, Optional
 
-from pydantic import Field
+from pydantic import AliasGenerator, ConfigDict, Field
+from pydantic.alias_generators import to_snake
 
 from hera.workflows import Artifact, Input, Output, Parameter
+from hera.workflows._context import _context
+from hera.workflows._meta_mixins import HeraBuildObj
+from hera.workflows._runner.script_annotations_util import _save_annotated_return_outputs, map_runner_input
 from hera.workflows.models import (
     Arguments as ModelArguments,
     Artifact as ModelArtifact,
     Parameter as ModelParameter,
     ValueFrom,
 )
+from hera.workflows.task import Task
 
 
 def test_get_parameters_unannotated():
@@ -652,3 +657,178 @@ def test_get_as_invocator_output_with_multiple_annotations():
         Parameter(name="bar", description="param bar", value_from=ValueFrom(parameter="{{...bar}}")),
         Artifact(name="baz", from_="{{...baz}}"),
     ]
+
+
+def test_input_alias_generator_and_field_alias():
+    class Foo(Input):
+        model_config = ConfigDict(alias_generator=lambda x: to_snake(x).replace("_", "-"))
+
+        input_greeting: str = "hello"
+        annotated_param: Annotated[str, Parameter(description="desc")] = "world"
+        explicit_param: Annotated[str, Parameter(name="custom_name")] = "stay"
+        aliased_field: str = Field(alias="explicit-alias", default="val")
+        my_artifact: Annotated[str, Artifact()]
+
+    assert Foo._get_parameters() == [
+        Parameter(name="input-greeting", default="hello"),
+        Parameter(name="annotated-param", default="world", description="desc"),
+        Parameter(name="custom_name", default="stay"),
+        Parameter(name="explicit-alias", default="val"),
+    ]
+    assert Foo._get_artifacts(add_missing_path=True) == [
+        Artifact(name="my-artifact", path="/tmp/hera-inputs/artifacts/my-artifact"),
+    ]
+
+    templated = Foo._get_as_templated_arguments()
+    assert templated.input_greeting == "{{inputs.parameters.input-greeting}}"
+    assert templated.annotated_param == "{{inputs.parameters.annotated-param}}"
+    assert templated.explicit_param == "{{inputs.parameters.custom_name}}"
+    assert templated.aliased_field == "{{inputs.parameters.explicit-alias}}"
+    assert templated.my_artifact == "{{inputs.artifacts.my-artifact}}"
+
+    instance = Foo(
+        input_greeting="hi",
+        annotated_param="there",
+        explicit_param="keep",
+        aliased_field="v",
+        my_artifact="art",
+    )
+    assert instance._get_as_arguments() == ModelArguments(
+        parameters=[
+            ModelParameter(name="input-greeting", value="hi"),
+            ModelParameter(name="annotated-param", value="there"),
+            ModelParameter(name="custom_name", value="keep"),
+            ModelParameter(name="explicit-alias", value="v"),
+        ],
+        artifacts=[ModelArtifact(name="my-artifact", from_="art")],
+    )
+
+
+def test_output_alias_generator_and_serialization_alias():
+    class MyOutput(Output):
+        model_config = ConfigDict(
+            alias_generator=AliasGenerator(
+                serialization_alias=lambda x: to_snake(x).replace("_", "-"),
+            )
+        )
+
+        container_greeting: Annotated[
+            str,
+            Parameter(value_from=ValueFrom(path="/tmp/hello_world.txt")),
+        ]
+        plain_output: str = "done"
+        explicit_output: Annotated[str, Parameter(name="explicit_name")] = "ok"
+        output_artifact: Annotated[str, Artifact()]
+
+    assert MyOutput._get_outputs(add_missing_path=True) == [
+        Parameter(name="container-greeting", value_from=ValueFrom(path="/tmp/hello_world.txt")),
+        Parameter(
+            name="plain-output",
+            default="done",
+            value_from=ValueFrom(path="/tmp/hera-outputs/parameters/plain-output"),
+        ),
+        Parameter(
+            name="explicit_name",
+            default="ok",
+            value_from=ValueFrom(path="/tmp/hera-outputs/parameters/explicit_name"),
+        ),
+        Artifact(name="output-artifact", path="/tmp/hera-outputs/artifacts/output-artifact"),
+    ]
+    assert MyOutput._get_output("container_greeting") == Parameter(
+        name="container-greeting", value_from=ValueFrom(path="/tmp/hello_world.txt")
+    )
+    assert MyOutput._get_output("plain_output") == Parameter(name="plain-output", default="done")
+    assert MyOutput._get_output("explicit_output") == Parameter(name="explicit_name")
+    assert MyOutput._get_output("output_artifact") == Artifact(name="output-artifact")
+
+    hoisted = MyOutput.model_construct(
+        container_greeting="{{tasks.a.outputs.parameters.container-greeting}}",
+        plain_output="{{tasks.a.outputs.parameters.plain-output}}",
+        explicit_output="{{tasks.a.outputs.parameters.explicit_name}}",
+        output_artifact="{{tasks.a.outputs.artifacts.output-artifact}}",
+    )
+    assert hoisted._get_as_invocator_output() == [
+        Parameter(
+            name="container-greeting",
+            value_from=ValueFrom(parameter="{{tasks.a.outputs.parameters.container-greeting}}"),
+        ),
+        Parameter(
+            name="plain-output",
+            value_from=ValueFrom(parameter="{{tasks.a.outputs.parameters.plain-output}}"),
+        ),
+        Parameter(
+            name="explicit_name",
+            value_from=ValueFrom(parameter="{{tasks.a.outputs.parameters.explicit_name}}"),
+        ),
+        Artifact(name="output-artifact", from_="{{tasks.a.outputs.artifacts.output-artifact}}"),
+    ]
+
+
+def test_subnode_output_attribute_uses_field_alias():
+    class MyOutput(Output):
+        model_config = ConfigDict(alias_generator=lambda x: to_snake(x).replace("_", "-"))
+
+        container_greeting: Annotated[str, Parameter(value_from=ValueFrom(path="/tmp/hello.txt"))]
+        plain_output: str = "ok"
+        my_artifact: Annotated[str, Artifact()]
+
+    task = Task(name="my-task", template="tmpl")
+    task._build_obj = HeraBuildObj(subnode_type="tasks", output_class=MyOutput)
+
+    _context.declaring = True
+    try:
+        assert task.container_greeting == "{{tasks.my-task.outputs.parameters.container-greeting}}"
+        assert task.plain_output == "{{tasks.my-task.outputs.parameters.plain-output}}"
+        assert task.my_artifact == "{{tasks.my-task.outputs.artifacts.my-artifact}}"
+    finally:
+        _context.declaring = False
+
+
+def test_runner_io_roundtrip_with_alias_generator(tmp_path, monkeypatch):
+    monkeypatch.setenv("hera__outputs_directory", str(tmp_path))
+
+    class MyInput(Input):
+        model_config = ConfigDict(alias_generator=lambda x: to_snake(x).replace("_", "-"))
+
+        input_value: int
+        annotated_msg: Annotated[str, Parameter(description="msg")]
+
+    class MyOutput(Output):
+        model_config = ConfigDict(alias_generator=lambda x: to_snake(x).replace("_", "-"))
+
+        doubled_value: int
+        greeting_text: Annotated[str, Parameter(description="out")]
+
+    mapped = map_runner_input(MyInput, {"input-value": "21", "annotated-msg": "hello"})
+    assert mapped.input_value == 21
+    assert mapped.annotated_msg == "hello"
+
+    result = MyOutput(doubled_value=mapped.input_value * 2, greeting_text=mapped.annotated_msg)
+    _save_annotated_return_outputs(result, [MyOutput])
+    assert (tmp_path / "parameters" / "doubled-value").read_text() == "42"
+    assert (tmp_path / "parameters" / "greeting-text").read_text() == "hello"
+
+
+def test_v1_input_output_alias_generator():
+    if sys.version_info >= (3, 14):
+        return
+    from hera.workflows.io.v1 import (
+        Input as InputV1,
+        Output as OutputV1,
+    )
+
+    class MyV1Input(InputV1):
+        class Config(InputV1.Config):
+            alias_generator = lambda s: s.replace("_", "-")  # noqa: E731
+
+        my_param: str = "abc"
+
+    class MyV1Output(OutputV1):
+        class Config(OutputV1.Config):
+            alias_generator = lambda s: s.replace("_", "-")  # noqa: E731
+
+        my_out: str = "xyz"
+
+    assert MyV1Input._get_parameters() == [Parameter(name="my-param", default="abc")]
+    assert MyV1Output._get_outputs() == [Parameter(name="my-out", default="xyz")]
+    assert MyV1Output._get_output("my_out") == Parameter(name="my-out", default="xyz")
