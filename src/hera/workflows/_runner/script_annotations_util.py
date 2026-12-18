@@ -31,6 +31,8 @@ else:
 def _get_outputs_path(destination: Union[Parameter, Artifact]) -> Path:
     """Get the path from the destination annotation using the defined outputs directory."""
     path = Path(os.environ.get("hera__outputs_directory", "/tmp/hera-outputs"))
+    if isinstance(destination, Parameter) and destination.value_from and destination.value_from.path:
+        return Path(destination.value_from.path)
     if isinstance(destination, Parameter) and destination.name:
         path = path / f"parameters/{destination.name}"
     elif isinstance(destination, Artifact):
@@ -79,10 +81,7 @@ def load_param_input(
 
 
 def get_annotated_output_param(param_annotation: Parameter) -> Path:
-    if param_annotation.value_from and param_annotation.value_from.path:
-        path = Path(param_annotation.value_from.path)
-    else:
-        path = _get_outputs_path(param_annotation)
+    path = _get_outputs_path(param_annotation)
     # Automatically create the parent directory (if required)
     path.parent.mkdir(parents=True, exist_ok=True)
     return path

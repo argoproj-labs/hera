@@ -258,6 +258,11 @@ def test_runner_annotated_parameter_inputs(
             [{"subpath": "tmp/hera-outputs/parameters/successor", "value": "4"}],
         ),
         (
+            "script_param_path",
+            [],
+            [{"subpath": "published/model-id", "value": "model-v1"}],
+        ),
+        (
             "script_artifact",
             [{"name": "a_number", "value": "3"}],
             [{"subpath": "tmp/hera-outputs/artifacts/successor", "value": "4"}],
