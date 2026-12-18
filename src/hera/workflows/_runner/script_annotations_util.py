@@ -10,7 +10,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple, Type, TypeVar, Un
 from pydantic import BaseModel as V2BaseModel
 from pydantic.v1 import BaseModel as V1BaseModel
 
-from hera.shared._pydantic import get_field_annotations, get_fields, model_dump
+from hera.shared._pydantic import get_field_annotations, get_field_name, get_fields, model_dump
 from hera.shared._type_util import (
     get_unsubscripted_type,
     get_workflow_annotation,
@@ -172,6 +172,7 @@ def map_runner_input(
             return value
 
     runner_input_annotations = get_field_annotations(runner_input_class)
+    runner_input_fields = get_fields(runner_input_class)
 
     def map_field(
         field: str,
@@ -180,21 +181,24 @@ def map_runner_input(
         annotation = runner_input_annotations.get(field)
         assert annotation is not None, "Input fields must be type-annotated"  # Note: not necessarily with `Annotated`
         ann_type = unwrap_annotation(annotation)
+        io_name = get_field_name(field, runner_input_fields[field])
 
         if param_or_artifact := get_workflow_annotation(annotation):
             if isinstance(param_or_artifact, Parameter):
                 assert not param_or_artifact.output
+                param_lookup_name = io_name if io_name in kwargs or field not in kwargs else field
                 return load_parameter_value(
-                    get_annotated_input_param(field, param_or_artifact, kwargs),
+                    get_annotated_input_param(param_lookup_name, param_or_artifact, kwargs),
                     ann_type,
                     param_or_artifact.loads,
                 )
             else:
-                return get_annotated_artifact_value(field, param_or_artifact)
+                return get_annotated_artifact_value(io_name, param_or_artifact)
         else:
-            return load_parameter_value(kwargs[field], ann_type)
+            key = io_name if io_name in kwargs else field
+            return load_parameter_value(kwargs[key], ann_type)
 
-    for field in get_fields(runner_input_class):
+    for field in runner_input_fields:
         input_model_obj[field] = map_field(field, kwargs)
 
     if issubclass(runner_input_class, V1BaseModel):

@@ -23,6 +23,15 @@ def get_fields(cls: Type[V1BaseModel] | Type[V2BaseModel]) -> Dict[str, FieldInf
         return cls.__fields__  # type: ignore
 
 
+def get_field_name(field: str, field_info: FieldInfo) -> str:
+    """Return the serialized field name, honoring Pydantic field aliases with V1 fallback.
+
+    Prefers `serialization_alias` (Pydantic V2), then `alias` (set by `Field(alias=...)` or
+    `alias_generator` in both V1 and V2), and falls back to the Python `field` name.
+    """
+    return getattr(field_info, "serialization_alias", None) or field_info.alias or field
+
+
 def field_has_default(field_info: FieldInfo) -> bool:
     """Whether the given field has a static default value, with V1 fallback.
 
@@ -64,6 +73,7 @@ __all__ = [
     "FieldInfo",
     "field_has_default",
     "get_field_annotations",
+    "get_field_name",
     "get_fields",
     "model_dump",
 ]
