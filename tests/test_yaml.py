@@ -2,8 +2,10 @@ from textwrap import dedent
 from unittest.mock import patch
 
 import pytest
+import yaml
 
 from hera import _yaml
+from hera.workflows import Container, Step, Steps, WorkflowTemplate
 
 
 def test_dump_multiline_string():
@@ -107,50 +109,40 @@ def test_dump_leaves_non_numeric_strings_unquoted(value):
     assert f"name: {value}" in result.splitlines()
 
 
-def test_dump_squashes_multiple_wrapped_expressions_on_one_line():
-    result = _yaml._squash_wrapped_expressions(
-        dedent(
-            """\
-            test-case-3: {{some
-                brackets}} {{more
-                brackets}}
-            """
-        )
-    )
-    assert result == "test-case-3: {{some brackets}} {{more brackets}}\n"
+def test_dump_does_not_wrap_expressions_with_an_explicit_width():
+    expression = "ref={{= sprig.trunc(7, workflow.parameters.gh-ref) }}, push={{ workflow.parameters.push }}"
+    text = "a long plain value with spaces that PyYAML folds at the requested width"
+
+    result = _yaml.dump({"expression": expression, "text": text}, width=40)
+
+    assert f"expression: {expression}" in result.splitlines()
+    assert f"text: {text}" not in result.splitlines()
+    assert yaml.safe_load(result) == {"expression": expression, "text": text}
 
 
-def test_dump_squashes_each_wrapped_expression_line_independently():
-    result = _yaml._squash_wrapped_expressions(
-        dedent(
-            """\
-            test-case-4: {{some
-                brackets}}
-                {{more
-                brackets}}
-            """
-        )
-    )
-    assert result == "test-case-4: {{some brackets}}\n    {{more brackets}}\n"
+@pytest.mark.parametrize(
+    "value",
+    [
+        "{{=!(inputs.parameters.text contains '{{')}}",
+        "{{ open",
+        "a value that holds {{ and is long enough for PyYAML to fold it at the default width",
+    ],
+)
+def test_dump_keeps_unbalanced_braces_valid(value):
+    document = {"steps": [[{"name": "a", "when": value}, {"name": "b", "template": "c"}]]}
+
+    assert yaml.safe_load(_yaml.dump(document)) == document
 
 
-def test_dump_does_not_modify_block_scalars():
-    result = _yaml._squash_wrapped_expressions(
-        dedent(
-            """\
-            description: |
-              {{some
-              brackets}}
-            """
-        )
-    )
-    assert result == dedent(
-        """\
-        description: |
-          {{some
-          brackets}}
-        """
-    )
+def test_to_yaml_round_trips_a_step_condition_with_unbalanced_braces():
+    with WorkflowTemplate(name="unbalanced", entrypoint="s") as w:
+        Container(name="c", image="alpine")
+        with Steps(name="s") as s:
+            with s.parallel():
+                Step(name="a", template="c", when="{{=!(inputs.parameters.text contains '{{')}}")
+                Step(name="b", template="c")
+
+    assert yaml.safe_load(w.to_yaml()) == w.to_dict()
 
 
 def test_yaml_missing():
