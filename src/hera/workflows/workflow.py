@@ -425,6 +425,8 @@ class Workflow(
         Parameters
         ----------
         wait: bool = False
+            If false then the workflow is created and the function returns immediately after the server
+            creates the Workflow.
             If true then the workflow is created and the function blocks until the workflow is done executing.
         poll_interval: int = 5
             The interval in seconds to poll the workflow status if wait is true. Ignored when wait is false.
@@ -500,6 +502,7 @@ class Workflow(
         Parameters
         ----------
         wait: bool = True
+            If false then the workflow is created and the function returns immediately.
             If true then the workflow is created and the function blocks until the workflow is done executing.
         poll_interval: int = 5
             The interval in seconds to poll the workflow status if wait is true. Ignored when wait is false.
