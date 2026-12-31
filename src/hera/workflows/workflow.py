@@ -5,8 +5,9 @@ for more on Workflows.
 """
 
 import asyncio
+import copy
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Annotated, Any, Dict, List, Optional, Type, TypeVar, Union
 
@@ -384,31 +385,68 @@ class Workflow(
         human_ordered_dict = order_dict(self.to_dict())
         return _yaml.dump(human_ordered_dict, *args, **kwargs)
 
-    def create(self, wait: bool = False, poll_interval: int = 5) -> TWorkflow:
+    def _with_overrides(self, overrides: Dict[str, Any], method_name: str) -> "Workflow":
+        """Returns a shallow copy of this Workflow with the given attribute overrides applied."""
+        if not overrides:
+            return self
+
+        valid_fields = {f.name for f in fields(self) if f.init}
+        for key in overrides:
+            if key not in valid_fields:
+                raise TypeError(
+                    f"{self.__class__.__name__}.{method_name}() got an unexpected keyword argument {key!r}"
+                )
+
+        workflow = copy.copy(self)
+        for key, value in overrides.items():
+            setattr(workflow, key, value)
+
+        if workflow.volume_claim_templates is not None:
+            workflow.volume_claim_templates = list(workflow.volume_claim_templates)
+
+        if "name" in overrides and workflow.name is not None and len(workflow.name) > NAME_LIMIT:
+            raise ValueError(f"name must be no more than {NAME_LIMIT} characters: {workflow.name}")
+
+        if (
+            "generate_name" in overrides
+            and workflow.generate_name is not None
+            and len(workflow.generate_name) > NAME_LIMIT
+        ):
+            raise ValueError(f"generate_name must be no more than {NAME_LIMIT} characters: {workflow.generate_name}")
+
+        if "image_pull_secrets" in overrides and workflow.image_pull_secrets is not None:
+            workflow.image_pull_secrets = self._validate_image_pull_secrets(workflow.image_pull_secrets)
+
+        return workflow
+
+    def create(self, wait: bool = False, poll_interval: int = 5, **kwargs: Any) -> TWorkflow:
         """Creates the Workflow on the Argo cluster.
 
         Parameters
         ----------
         wait: bool = False
-            If false then the workflow is created and the function returns immediately after the server
-            creates the Workflow.
             If true then the workflow is created and the function blocks until the workflow is done executing.
         poll_interval: int = 5
             The interval in seconds to poll the workflow status if wait is true. Ignored when wait is false.
+        **kwargs: Any
+            Optional `Workflow` attribute overrides (such as `arguments`, `entrypoint`, `generate_name`, or
+            `namespace`) applied to a shallow copy of this `Workflow` for this submission. When overrides are
+            provided, `self` (including `self.name`) is not updated with the overrides or returned workflow name.
         """
-        assert isinstance(self.workflows_service, WorkflowsService), "workflows service not initialized"
-        assert self.namespace, "workflow namespace not defined"
+        workflow = self._with_overrides(kwargs, "create")
+        assert isinstance(workflow.workflows_service, WorkflowsService), "workflows service not initialized"
+        assert workflow.namespace, "workflow namespace not defined"
 
-        wf = self.workflows_service.create_workflow(
-            WorkflowCreateRequest(workflow=self.build()),  # type: ignore
-            namespace=self.namespace,
+        wf = workflow.workflows_service.create_workflow(
+            WorkflowCreateRequest(workflow=workflow.build()),  # type: ignore
+            namespace=workflow.namespace,
         )
         # set the workflow name to the name returned by the API, which helps cover the case of users relying on
         # `generate_name=True`
-        self.name = wf.metadata.name
+        workflow.name = wf.metadata.name
 
         if wait:
-            return self.wait(poll_interval=poll_interval)
+            return workflow.wait(poll_interval=poll_interval)
         return wf
 
     def wait(self, poll_interval: int = 5) -> TWorkflow:
@@ -456,30 +494,34 @@ class Workflow(
             namespace=self.namespace,
         )
 
-    async def async_create(self, wait: bool = True, poll_interval: int = 5) -> TWorkflow:
+    async def async_create(self, wait: bool = True, poll_interval: int = 5, **kwargs: Any) -> TWorkflow:
         """Creates the Workflow on the Argo cluster. Note that `wait` is `True` by default as this is an async function.
 
         Parameters
         ----------
         wait: bool = True
-            If false then the workflow is created and the function returns immediately.
             If true then the workflow is created and the function blocks until the workflow is done executing.
         poll_interval: int = 5
             The interval in seconds to poll the workflow status if wait is true. Ignored when wait is false.
+        **kwargs: Any
+            Optional `Workflow` attribute overrides (such as `arguments`, `entrypoint`, `generate_name`, or
+            `namespace`) applied to a shallow copy of this `Workflow` for this submission. When overrides are
+            provided, `self` (including `self.name`) is not updated with the overrides or returned workflow name.
         """
-        assert isinstance(self.workflows_service, AsyncWorkflowsService), "workflows service not initialized"
-        assert self.namespace, "workflow namespace not defined"
+        workflow = self._with_overrides(kwargs, "async_create")
+        assert isinstance(workflow.workflows_service, AsyncWorkflowsService), "workflows service not initialized"
+        assert workflow.namespace, "workflow namespace not defined"
 
-        wf = await self.workflows_service.create_workflow(
-            WorkflowCreateRequest(workflow=self.build()),  # type: ignore
-            namespace=self.namespace,
+        wf = await workflow.workflows_service.create_workflow(
+            WorkflowCreateRequest(workflow=workflow.build()),  # type: ignore
+            namespace=workflow.namespace,
         )
         # set the workflow name to the name returned by the API, which helps cover the case of users relying on
         # `generate_name=True`
-        self.name = wf.metadata.name
+        workflow.name = wf.metadata.name
 
         if wait:
-            return await self.async_wait(poll_interval=poll_interval)
+            return await workflow.async_wait(poll_interval=poll_interval)
         return wf
 
     async def async_wait(self, poll_interval: int = 5) -> TWorkflow:
