@@ -225,6 +225,7 @@ def test_workflow_template_defaults_validation():
     assert parsed_wf.template_defaults.script.env[0].name == "BAZ"
     assert parsed_wf.template_defaults.script.env[0].value == "QUX"
 
+
 def test_workflow_create_with_attribute_overrides():
     ws = WorkflowsService(namespace="my-namespace")
     ws.create_workflow = MagicMock()
